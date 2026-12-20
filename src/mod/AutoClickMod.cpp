@@ -1,138 +1,127 @@
-// src/mod/AutoClickMod.cpp — Pure SDK-based auto-clicker using JavaVM from NativeMod
+// src/mod/AutoClickMod.cpp — v2: AChoreographer main-thread synthetic clicks + SDK JavaVM
 #include "mod/KeyObserverMod.hpp"
-#include <pl/Mod.hpp>
 #include <jni.h>
-#include <pthread.h>
-#include <unistd.h>
+#include <android/choreographer.h>
+#include <cstdio>
 #include <chrono>
-#include <atomic>
 
 namespace {
-std::atomic<bool> g_clicking{false};
-std::atomic<int> g_cps{10};
-std::atomic<int> g_hold_ms{40};
 JavaVM* g_vm = nullptr;
-jobject g_activity = nullptr;
-jobject g_decor_view = nullptr;
+bool g_ready = false;
+bool g_want = false;
+AChoreographer* g_choreo = nullptr;
+jobject g_decor = nullptr;
 jmethodID g_dispatch = nullptr;
-jclass g_motion_event_cls = nullptr;
+jclass g_me = nullptr;
 jmethodID g_obtain = nullptr;
+int g_cps = 10, g_hold = 40;
+float g_lx = 0.f, g_ly = 0.f;
 
-bool init_jni_bridge() {
-    if (!g_vm) return false;
-    JNIEnv* env = nullptr;
-    if (g_vm->GetEnv((void**)&env, JNI_VERSION_1_6) != JNI_OK) {
-        if (g_vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return false;
+void A(const char* fmt, ...) {
+    FILE* f = fopen("/sdcard/Download/autoclick_log.txt", "a");
+    if (!f) return;
+    va_list ap; va_start(ap, fmt); vfprintf(f, fmt, ap); va_end(ap);
+    fclose(f);
+}
+long long now_ms() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+}
+JNIEnv* main_env() {
+    if (!g_vm) return nullptr;
+    JNIEnv* e = nullptr;
+    if (g_vm->GetEnv((void**)&e, JNI_VERSION_1_6) != JNI_OK) return nullptr;
+    return e;
+}
+void on_down(long long, void*);
+void on_up(long long, void*);
+
+void on_up(long long, void*) {
+    JNIEnv* e = main_env();
+    if (!e || !g_ready) return;
+    jobject up = e->CallStaticObjectMethod(g_me, g_obtain,
+        (jlong)now_ms(), (jlong)now_ms(), 1, 0, g_lx, g_ly, 0);
+    if (up) { e->CallBooleanMethod(g_decor, g_dispatch, up); e->DeleteLocalRef(up); }
+    if (g_want) {
+        int cps = g_cps < 1 ? 1 : (g_cps > 20 ? 20 : g_cps);
+        long long gap = 1000 / cps - g_hold; if (gap < 5) gap = 5;
+        AChoreographer_postFrameCallbackDelayed(g_choreo, on_down, nullptr, gap);
     }
-    // Find ActivityThread.currentActivityThread()
-    jclass at_cls = env->FindClass("android/app/ActivityThread");
-    if (!at_cls) return false;
-    jmethodID cur = env->GetStaticMethodID(at_cls, "currentActivityThread", "()Landroid/app/ActivityThread;");
-    if (!cur) return false;
-    jobject at = env->CallStaticObjectMethod(at_cls, cur);
-    if (!at) return false;
-    // Get mActivities field
-    jfieldID fid = env->GetFieldID(at_cls, "mActivities", "Landroid/util/ArrayMap;");
-    if (!fid) return false;
-    jobject map = env->GetObjectField(at, fid);
-    if (!map) return false;
-    // Get values().toArray()
-    jclass map_cls = env->GetObjectClass(map);
-    jmethodID values = env->GetMethodID(map_cls, "values", "()Ljava/util/Collection;");
-    jobject coll = env->CallObjectMethod(map, values);
-    jclass coll_cls = env->GetObjectClass(coll);
-    jmethodID to_array = env->GetMethodID(coll_cls, "toArray", "()[Ljava/lang/Object;");
-    jobjectArray arr = (jobjectArray)env->CallObjectMethod(coll, to_array);
-    jsize len = env->GetArrayLength(arr);
-    // Find first non-null activity
-    for (jsize i = 0; i < len; i++) {
-        jobject rec = env->GetObjectArrayElement(arr, i);
+}
+void on_down(long long, void*) {
+    JNIEnv* e = main_env();
+    if (!e || !g_ready || !g_want) return;
+    float x = g_lx, y = g_ly;
+    if (x <= 0.f || y <= 0.f) {
+        jclass vc = e->GetObjectClass(g_decor);
+        jmethodID gw = e->GetMethodID(vc, "getWidth", "()I");
+        jmethodID gh = e->GetMethodID(vc, "getHeight", "()I");
+        x = e->CallIntMethod(g_decor, gw) * 0.5f;
+        y = e->CallIntMethod(g_decor, gh) * 0.5f;
+        g_lx = x; g_ly = y;
+        A("click center: %.0f x %.0f\n", x, y);
+    }
+    jobject down = e->CallStaticObjectMethod(g_me, g_obtain,
+        (jlong)now_ms(), (jlong)now_ms(), 0, 0, x, y, 0);
+    if (down) { e->CallBooleanMethod(g_decor, g_dispatch, down); e->DeleteLocalRef(down); }
+    AChoreographer_postFrameCallbackDelayed(g_choreo, on_up, nullptr, g_hold);
+}
+void on_init(long long, void*) {
+    JNIEnv* e = main_env();
+    if (!e) { A("init: no env\n"); return; }
+    jclass at = e->FindClass("android/app/ActivityThread");
+    if (!at || e->ExceptionCheck()) { e->ExceptionClear(); A("init: ActivityThread fail\n"); return; }
+    jmethodID cur = e->GetStaticMethodID(at, "currentActivityThread", "()Landroid/app/ActivityThread;");
+    jobject thr = cur ? e->CallStaticObjectMethod(at, cur) : nullptr;
+    if (!thr) { A("init: no ActivityThread obj\n"); return; }
+    jfieldID fid = e->GetFieldID(at, "mActivities", "Landroid/util/ArrayMap;");
+    jobject map = fid ? e->GetObjectField(thr, fid) : nullptr;
+    if (!map) { A("init: mActivities null\n"); return; }
+    jclass mc = e->GetObjectClass(map);
+    jmethodID vals = e->GetMethodID(mc, "values", "()Ljava/util/Collection;");
+    jobject coll = vals ? e->CallObjectMethod(map, vals) : nullptr;
+    if (!coll) { A("init: values null\n"); return; }
+    jclass cc = e->GetObjectClass(coll);
+    jmethodID toArray = e->GetMethodID(cc, "toArray", "()[Ljava/lang/Object;");
+    jobjectArray arr = toArray ? (jobjectArray)e->CallObjectMethod(coll, toArray) : nullptr;
+    jsize len = arr ? e->GetArrayLength(arr) : 0;
+    jobject act = nullptr;
+    for (jsize i = 0; i < len && !act; i++) {
+        jobject rec = e->GetObjectArrayElement(arr, i);
         if (!rec) continue;
-        jclass rec_cls = env->GetObjectClass(rec);
-        jfieldID act_fid = env->GetFieldID(rec_cls, "activity", "Landroid/app/Activity;");
-        if (!act_fid) continue;
-        jobject act = env->GetObjectField(rec, act_fid);
-        if (act) {
-            g_activity = env->NewGlobalRef(act);
-            break;
-        }
+        jclass rc = e->GetObjectClass(rec);
+        jfieldID af = e->GetFieldID(rc, "activity", "Landroid/app/Activity;");
+        if (af) act = e->GetObjectField(rec, af);
     }
-    if (!g_activity) return false;
-    // Get Window -> DecorView
-    jclass act_cls = env->GetObjectClass(g_activity);
-    jmethodID get_win = env->GetMethodID(act_cls, "getWindow", "()Landroid/view/Window;");
-    jobject win = env->CallObjectMethod(g_activity, get_win);
-    if (!win) return false;
-    jclass win_cls = env->GetObjectClass(win);
-    jmethodID get_decor = env->GetMethodID(win_cls, "getDecorView", "()Landroid/view/View;");
-    g_decor_view = env->NewGlobalRef(env->CallObjectMethod(win, get_decor));
-    if (!g_decor_view) return false;
-    // Get View.dispatchTouchEvent(MotionEvent)
-    jclass view_cls = env->GetObjectClass(g_decor_view);
-    g_dispatch = env->GetMethodID(view_cls, "dispatchTouchEvent", "(Landroid/view/MotionEvent;)Z");
-    // Cache MotionEvent class and obtain() method
-    g_motion_event_cls = (jclass)env->NewGlobalRef(env->FindClass("android/view/MotionEvent"));
-    g_obtain = env->GetStaticMethodID(g_motion_event_cls, "obtain", "(JJIIIFFIFFII)Landroid/view/MotionEvent;");
-    return true;
-}
-
-void send_click(float x, float y) {
-    if (!g_vm || !g_decor_view || !g_dispatch || !g_obtain) return;
-    JNIEnv* env = nullptr;
-    if (g_vm->GetEnv((void**)&env, JNI_VERSION_1_6) != JNI_OK) return;
-    long long now = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::system_clock::now().time_since_epoch()).count();
-    // ACTION_DOWN = 0, ACTION_UP = 1
-    jobject down = env->CallStaticObjectMethod(g_motion_event_cls, g_obtain,
-        (jlong)now, (jlong)now, 0, 1, 0, x, y, 0, 0.0f, 0.0f, 0, 0);
-    if (down) {
-        env->CallBooleanMethod(g_decor_view, g_dispatch, down);
-        env->DeleteLocalRef(down);
-    }
-    usleep(g_hold_ms.load() * 1000);
-    now = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::system_clock::now().time_since_epoch()).count();
-    jobject up = env->CallStaticObjectMethod(g_motion_event_cls, g_obtain,
-        (jlong)now, (jlong)now, 1, 1, 0, x, y, 0, 0.0f, 0.0f, 0, 0);
-    if (up) {
-        env->CallBooleanMethod(g_decor_view, g_dispatch, up);
-        env->DeleteLocalRef(up);
-    }
-}
-
-void* click_thread(void*) {
-    sleep(5); // Wait for game to fully load
-    if (!init_jni_bridge()) {
-        g_clicking.store(false);
-        return nullptr;
-    }
-    while (true) {
-        if (KeyObserverMod::instance().isActive()) {
-            int cps = g_cps.load();
-            if (cps < 1) cps = 1;
-            if (cps > 20) cps = 20;
-            long interval_us = 1000000 / cps;
-            // Click at screen center (approx 1280x720 default, can be tuned)
-            send_click(640.0f, 360.0f);
-            usleep(interval_us);
-        } else {
-            usleep(50000); // 50ms sleep when inactive
-        }
-    }
-    return nullptr;
-}
-
-__attribute__((constructor)) static void autoclick_init() {
-    // Defer JavaVM fetch until mod is enabled (KeyObserverMod will set it)
-    pthread_t t;
-    pthread_create(&t, nullptr, click_thread, nullptr);
-    pthread_detach(t);
+    if (!act) { A("init: no activity\n"); return; }
+    jclass ac = e->GetObjectClass(act);
+    jmethodID gwin = e->GetMethodID(ac, "getWindow", "()Landroid/view/Window;");
+    jobject win = gwin ? e->CallObjectMethod(act, gwin) : nullptr;
+    if (!win) { A("init: no window\n"); return; }
+    jclass wc = e->GetObjectClass(win);
+    jmethodID gdec = e->GetMethodID(wc, "getDecorView", "()Landroid/view/View;");
+    jobject dv = gdec ? e->CallObjectMethod(win, gdec) : nullptr;
+    if (!dv) { A("init: no decor\n"); return; }
+    g_decor = e->NewGlobalRef(dv);
+    jclass vc = e->GetObjectClass(g_decor);
+    g_dispatch = e->GetMethodID(vc, "dispatchTouchEvent", "(Landroid/view/MotionEvent;)Z");
+    g_me = (jclass)e->NewGlobalRef(e->FindClass("android/view/MotionEvent"));
+    g_obtain = e->GetStaticMethodID(g_me, "obtain", "(JJIIFFI)Landroid/view/MotionEvent;");
+    g_ready = g_decor && g_dispatch && g_me && g_obtain;
+    A("init: ready=%d\n", (int)g_ready);
+    if (g_ready && g_want) AChoreographer_postFrameCallback(g_choreo, on_down, nullptr);
 }
 } // namespace
 
-// Hook into KeyObserverMod to get JavaVM when it's available
-namespace pl {
-void onModLoaded(JavaVM* vm) {
-    g_vm = vm;
-}
+extern "C" void glitch_ac_kick(bool active) {
+    g_want = active;
+    A("kick: want=%d ready=%d\n", (int)active, (int)g_ready);
+    if (!g_vm) {
+        try { g_vm = KeyObserverMod::instance().javaVm(); } catch (...) { return; }
+    }
+    if (!g_vm) { A("kick: vm null\n"); return; }
+    if (!g_choreo) g_choreo = AChoreographer_getInstance();
+    if (!g_choreo) { A("kick: choreo null (not main thread?)\n"); return; }
+    if (!g_ready) { AChoreographer_postFrameCallback(g_choreo, on_init, nullptr); return; }
+    if (g_want) AChoreographer_postFrameCallback(g_choreo, on_down, nullptr);
 }
