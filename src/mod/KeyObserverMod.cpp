@@ -32,6 +32,8 @@ KeyObserverMod& KeyObserverMod::instance() {
 
 KeyObserverMod::KeyObserverMod() : mSelf(*ll::mod::NativeMod::current()) {}
 
+extern "C" void glitch_ac_kick(bool);
+
 bool KeyObserverMod::load() {
     try {
         auto& self = getSelf();
@@ -228,6 +230,7 @@ void KeyObserverMod::setActiveState(bool active, const char* source) noexcept {
             getSelf().getLogger().info("{} -> observer state={}", source, active ? "ON" : "OFF");
         } catch (...) {}
         updateStatusBadge();
+        glitch_ac_kick(active);
     }
 }
 
