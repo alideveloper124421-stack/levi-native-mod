@@ -129,7 +129,10 @@ bool KeyObserverMod::unload() {
     try {
         getSelf().getLogger().info("Unloaded {}", getSelf().getName());
     } catch (...) {}
-  bool KeyObserverMod::handleKeyEvent(const pl::input::KeyEvent& event) noexcept {
+    return true;
+}
+
+bool KeyObserverMod::handleKeyEvent(const pl::input::KeyEvent& event) noexcept {
     if (!mEnabled.load(std::memory_order_acquire)) {
         return false;
     }
