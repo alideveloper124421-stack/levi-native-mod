@@ -34,7 +34,7 @@ mkdir -p "$DIST_DIR"
 cp "$BUILD_DIR/LeviLauncher_Native_Mod.levipack" "$DIST_DIR/LeviLauncher_Native_Mod.levipack"
 
 echo "=== Package contents ==="
-tar -tf "$DIST_DIR/LeviLauncher_Native_Mod.levipack"
+unzip -l "$DIST_DIR/LeviLauncher_Native_Mod.levipack"
 
 OBJDUMP="$(find "$NDK_PATH/toolchains/llvm/prebuilt" -name llvm-objdump | head -n 1 || true)"
 if [[ -n "$OBJDUMP" ]]; then
