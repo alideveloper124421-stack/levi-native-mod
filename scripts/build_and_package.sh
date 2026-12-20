@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build & package script for LeviLauncher Android Native Mod (ARM64-v8a)
 ABI="${1:-arm64-v8a}"
 ANDROID_PLATFORM="${ANDROID_PLATFORM:-android-28}"
 NDK_VERSION="${NDK_VERSION:-28.2.13676358}"
@@ -27,7 +26,7 @@ if [[ ! -f "$TOOLCHAIN" ]]; then
   exit 1
 fi
 
-cmake -S . -B "$BUILD_DIR"   -G Ninja   -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN"   -DCMAKE_BUILD_TYPE=Release   -DANDROID_ABI="$ABI"   -DANDROID_PLATFORM="$ANDROID_PLATFORM"   -DANDROID_STL=c++_shared   -DMOD_NAME="Key Observer Mod"   -DMOD_AUTHOR="developer"   -DMOD_VERSION="0.1.0"   -DMOD_LIBRARY_NAME="key_observer_mod"   -DMOD_MINECRAFT_VERSIONS='["1.21.*","1.26.*","1.26.71.1"]'
+cmake -S . -B "$BUILD_DIR"   -G Ninja   -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN"   -DCMAKE_BUILD_TYPE=Release   -DANDROID_ABI="$ABI"   -DANDROID_PLATFORM="$ANDROID_PLATFORM"   -DANDROID_STL=c++_shared   -DMOD_NAME="Volume Key Observer"   -DMOD_AUTHOR="developer"   -DMOD_VERSION="0.2.0"   -DMOD_LIBRARY_NAME="key_observer_mod"   -DMOD_MINECRAFT_VERSIONS='["1.21.*","1.26.*","1.26.71.1"]'
 
 cmake --build "$BUILD_DIR" --target levi_package
 
@@ -35,9 +34,8 @@ mkdir -p "$DIST_DIR"
 cp "$BUILD_DIR/LeviLauncher_Native_Mod.levipack" "$DIST_DIR/LeviLauncher_Native_Mod.levipack"
 
 echo "=== Package contents ==="
-unzip -l "$DIST_DIR/LeviLauncher_Native_Mod.levipack"
+tar -tf "$DIST_DIR/LeviLauncher_Native_Mod.levipack"
 
-# Verify 16 KB ELF LOAD alignment (Android 15/16)
 OBJDUMP="$(find "$NDK_PATH/toolchains/llvm/prebuilt" -name llvm-objdump | head -n 1 || true)"
 if [[ -n "$OBJDUMP" ]]; then
   echo "=== ELF LOAD alignment check ==="
