@@ -172,9 +172,6 @@ bool KeyObserverMod::handleKeyEvent(const pl::input::KeyEvent& event) noexcept {
     return mConsumeVolumeKeys.load(std::memory_order_acquire);
 }
 
- return false;
-}
-
 void KeyObserverMod::handleModuleToggle(std::string_view /*moduleId*/, bool enabled) noexcept {
     mEnabled.store(enabled, std::memory_order_release);
     if (enabled) {
