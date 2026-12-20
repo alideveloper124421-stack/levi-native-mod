@@ -27,7 +27,7 @@ if [[ ! -f "$TOOLCHAIN" ]]; then
   exit 1
 fi
 
-cmake -S . -B "$BUILD_DIR"   -G Ninja   -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN"   -DCMAKE_BUILD_TYPE=Release   -DANDROID_ABI="$ABI"   -DANDROID_PLATFORM="$ANDROID_PLATFORM"   -DANDROID_STL=c++_shared   -DMOD_NAME="Key Observer Mod"   -DMOD_AUTHOR="developer"   -DMOD_VERSION="0.1.0"   -DMOD_LIBRARY_NAME="key_observer_mod"   -DMOD_MINECRAFT_VERSIONS='["1.21.*"]'
+cmake -S . -B "$BUILD_DIR"   -G Ninja   -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN"   -DCMAKE_BUILD_TYPE=Release   -DANDROID_ABI="$ABI"   -DANDROID_PLATFORM="$ANDROID_PLATFORM"   -DANDROID_STL=c++_shared   -DMOD_NAME="Key Observer Mod"   -DMOD_AUTHOR="developer"   -DMOD_VERSION="0.1.0"   -DMOD_LIBRARY_NAME="key_observer_mod"   -DMOD_MINECRAFT_VERSIONS='["1.21.*","1.26.*","1.26.71.1"]'
 
 cmake --build "$BUILD_DIR" --target levi_package
 
