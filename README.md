@@ -1,17 +1,17 @@
-# LeviLauncher Native Mod — Hardware-Key Observer (C++20 / ARM64)
+# Volume Key Observer (LeviLauncher Android Native Mod v0.2.0)
 
-A native C++20 mod for **LeviLauncher Android** using the official **Preloader Android SDK** (`LiteLDev/preloader-android`).
+Built with C++20 and the verified **Preloader Android SDK `0.2.2`** (`pl::Mod`, `pl::Input`, `pl::ModMenu`).
 
-## Features
-- Observes physical **Volume Up** (`AKEYCODE_VOLUME_UP = 24`) and **Volume Down** (`AKEYCODE_VOLUME_DOWN = 25`) events via `pl::input::registerKeyCallback`.
-- Lock-free `std::atomic` observer state machine (`ACTIVE` / `INACTIVE`).
-- Single-registration guard (no `pl::input` unregister API currently exists).
-- Non-consuming (`return false`) so system volume and touch controls remain unaffected.
-- Zero Accessibility Services, zero floating overlays, zero extra permissions, zero game-memory hooks or click injection.
-- Android 16 16 KB page-size alignment configured (`-Wl,-z,max-page-size=16384` + NDK r28+).
+## What Shows Up In-Game
+- **Modules → External → Volume Key Observer**: Toggle card with description (`Volume Up (24) = ON | Volume Down (25) = OFF`).
+- **Config options**:
+  - `Corner HUD Button` (default: `true`)
+  - `Consume Volume Keys` (default: `false`)
+- **Corner HUD Toggle Button (`OBS`)**: Built with `pl::modmenu::ButtonBuilder` (`ButtonBehavior::Toggle`, `ButtonStylePreset::Accent`). Tap to toggle `ON` / `OFF`.
+- **Corner Status Badge**: Built with `pl::modmenu::submitDrawCommands`, showing `KEY OBS: ON` (green) or `KEY OBS: OFF` (dark gray).
+
+## Minecraft Versions
+Configured for `["1.21.*","1.26.*","1.26.71.1"]` with Android 16 16 KB ELF alignment (`-Wl,-z,max-page-size=16384`).
 
 ## Scope Note
-This mod does **not** perform automated clicking (11–12 CPS). The documented public `<pl/Input.hpp>` API provides event observation callbacks and soft-keyboard visibility only—not synthetic touch/click injection.
-
-## Quick Build
-See `BUILD_INSTRUCTIONS.md` for local (Linux/macOS/Windows) and GitHub Actions CI build instructions.
+This mod does **not** perform 11–12 CPS automated gameplay clicking (public `<pl/Input.hpp>` only exposes observation callbacks, not touch injection).
