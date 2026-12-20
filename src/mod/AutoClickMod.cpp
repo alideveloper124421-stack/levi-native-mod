@@ -33,10 +33,10 @@ JNIEnv* main_env() {
     if (g_vm->GetEnv((void**)&e, JNI_VERSION_1_6) != JNI_OK) return nullptr;
     return e;
 }
-void on_down(long long, void*);
-void on_up(long long, void*);
+void on_down(long, void*);
+void on_up(long, void*);
 
-void on_up(long long, void*) {
+void on_up(long, void*) {
     JNIEnv* e = main_env();
     if (!e || !g_ready) return;
     jobject up = e->CallStaticObjectMethod(g_me, g_obtain,
@@ -48,7 +48,7 @@ void on_up(long long, void*) {
         AChoreographer_postFrameCallbackDelayed(g_choreo, on_down, nullptr, gap);
     }
 }
-void on_down(long long, void*) {
+void on_down(long, void*) {
     JNIEnv* e = main_env();
     if (!e || !g_ready || !g_want) return;
     float x = g_lx, y = g_ly;
@@ -66,7 +66,7 @@ void on_down(long long, void*) {
     if (down) { e->CallBooleanMethod(g_decor, g_dispatch, down); e->DeleteLocalRef(down); }
     AChoreographer_postFrameCallbackDelayed(g_choreo, on_up, nullptr, g_hold);
 }
-void on_init(long long, void*) {
+void on_init(long, void*) {
     JNIEnv* e = main_env();
     if (!e) { A("init: no env\n"); return; }
     jclass at = e->FindClass("android/app/ActivityThread");
