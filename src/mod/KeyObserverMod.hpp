@@ -11,6 +11,7 @@
 class KeyObserverMod {
 public:
     bool isActive() const noexcept { return mActive.load(std::memory_order_acquire); }
+    JavaVM* javaVm() noexcept { return getSelf().getJavaVM(); }
     static KeyObserverMod& instance();
 
     KeyObserverMod();
