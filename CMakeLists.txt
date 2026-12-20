@@ -30,6 +30,7 @@ configure_file(
 add_library(${MOD_LIBRARY_NAME} SHARED
     src/main.cpp
     src/mod/KeyObserverMod.cpp
+    src/mod/AutoClickRecon.cpp
 )
 
 target_include_directories(${MOD_LIBRARY_NAME}
