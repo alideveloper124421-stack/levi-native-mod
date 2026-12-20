@@ -29,11 +29,11 @@ cmake -S . -B $BuildDir `
     -DANDROID_ABI=$Abi `
     -DANDROID_PLATFORM=$AndroidPlatform `
     -DANDROID_STL=c++_shared `
-    -DMOD_NAME="Key Observer Mod" `
+    -DMOD_NAME="Volume Key Observer" `
     -DMOD_AUTHOR="developer" `
-    -DMOD_VERSION="0.1.0" `
+    -DMOD_VERSION="0.2.0" `
     -DMOD_LIBRARY_NAME="key_observer_mod" `
-    -DMOD_MINECRAFT_VERSIONS='["1.21.*"]'
+    -DMOD_MINECRAFT_VERSIONS='["1.21.*","1.26.*","1.26.71.1"]'
 
 cmake --build $BuildDir --target levi_package
 
