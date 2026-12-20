@@ -10,7 +10,7 @@ set(MOD_NAME "Key Observer Mod" CACHE STRING "Display name")
 set(MOD_AUTHOR "developer" CACHE STRING "Mod author")
 set(MOD_VERSION "0.1.0" CACHE STRING "Semantic version")
 set(MOD_LIBRARY_NAME "key_observer_mod" CACHE STRING "Shared library base name")
-set(MOD_MINECRAFT_VERSIONS "["1.21.*"]" CACHE STRING "JSON array of supported MC versions")
+set(MOD_MINECRAFT_VERSIONS "["1.21.*","1.26.*","1.26.71.1"]" CACHE STRING "JSON array of supported MC versions")
 
 # Fetch Preloader Android SDK (official LeviLauncher Android native mod SDK)
 option(PRELOADER_ANDROID_TAG "Git tag/branch for LiteLDev/preloader-android" "0.2.2")
