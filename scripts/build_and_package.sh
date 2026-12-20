@@ -35,7 +35,7 @@ mkdir -p "$DIST_DIR"
 cp "$BUILD_DIR/LeviLauncher_Native_Mod.levipack" "$DIST_DIR/LeviLauncher_Native_Mod.levipack"
 
 echo "=== Package contents ==="
-tar -tf "$DIST_DIR/LeviLauncher_Native_Mod.levipack"
+unzip -l "$DIST_DIR/LeviLauncher_Native_Mod.levipack"
 
 # Verify 16 KB ELF LOAD alignment (Android 15/16)
 OBJDUMP="$(find "$NDK_PATH/toolchains/llvm/prebuilt" -name llvm-objdump | head -n 1 || true)"
