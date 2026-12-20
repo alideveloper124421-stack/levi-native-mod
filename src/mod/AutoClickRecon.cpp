@@ -1,4 +1,4 @@
-// src/mod/AutoClickRecon.cpp — read-only injection-path discovery (no gameplay effect)
+// src/mod/AutoClickRecon.cpp — v2: crash-guarded injection-path discovery (read-only)
 #include <jni.h>
 #include <cstdarg>
 #include <cstdio>
@@ -8,12 +8,23 @@
 #include <dlfcn.h>
 #include <link.h>
 #include <elf.h>
+#include <setjmp.h>
+#include <signal.h>
 #include <set>
 #include <string>
 #include <vector>
 
 namespace {
 FILE* g_log = nullptr;
+sigjmp_buf g_jb;
+volatile sig_atomic_t g_guard = 0;
+
+void segv(int s) {
+    if (g_guard) { g_guard = 0; siglongjmp(g_jb, 1); }
+    signal(s, SIG_DFL);
+    raise(s);
+}
+
 void R(const char* fmt, ...) {
     if (!g_log) return;
     va_list ap; va_start(ap, fmt);
@@ -22,14 +33,25 @@ void R(const char* fmt, ...) {
     fflush(g_log);
 }
 
-JavaVM* get_vm() {
-    void* h = dlopen("libart.so", RTLD_NOW);
-    if (!h) return nullptr;
-    typedef jint (*Fn)(JavaVM**, jsize, jsize*);
-    Fn fn = (Fn)dlsym(h, "JNI_GetCreatedJavaVMs");
-    if (!fn) return nullptr;
-    JavaVM* vm = nullptr; jsize n = 0;
-    if (fn(&vm, 1, &n) == JNI_OK && n >= 1) return vm;
+typedef jint (*GetCreatedVMs)(JavaVM**, jsize, jsize*);
+
+JavaVM* get_vm(const char** route) {
+    GetCreatedVMs fn = (GetCreatedVMs)dlsym(RTLD_DEFAULT, "JNI_GetCreatedJavaVMs");
+    if (fn) {
+        JavaVM* vm = nullptr; jsize n = 0;
+        if (fn(&vm, 1, &n) == JNI_OK && n >= 1 && vm) { *route = "RTLD_DEFAULT"; return vm; }
+    }
+    void* h = dlopen("libart.so", RTLD_NOW | RTLD_LOCAL);
+    if (h) {
+        fn = (GetCreatedVMs)dlsym(h, "JNI_GetCreatedJavaVMs");
+        if (fn) { JavaVM* vm = nullptr; jsize n = 0; if (fn(&vm, 1, &n) == JNI_OK && n >= 1 && vm) { *route = "libart.so"; return vm; } }
+    }
+    h = dlopen("libopenjdkjvm.so", RTLD_NOW | RTLD_LOCAL);
+    if (h) {
+        fn = (GetCreatedVMs)dlsym(h, "JNI_GetCreatedJavaVMs");
+        if (fn) { JavaVM* vm = nullptr; jsize n = 0; if (fn(&vm, 1, &n) == JNI_OK && n >= 1 && vm) { *route = "libopenjdkjvm.so"; return vm; } }
+    }
+    *route = "NONE";
     return nullptr;
 }
 
@@ -97,10 +119,11 @@ bool want(const char* n) {
 }
 
 int phdr_cb(struct dl_phdr_info* info, size_t, void* data) {
+    auto* out = (std::vector<std::string>*)data;
     if (!info->dlpi_name || !info->dlpi_name[0]) return 0;
     if (!strstr(info->dlpi_name, "minecraftpe") && !strstr(info->dlpi_name, "preloader") &&
         !strstr(info->dlpi_name, "levi") && !strstr(info->dlpi_name, "Levi")) return 0;
-    auto* out = (std::vector<std::string>*)data;
+    R("  parsing: %s\n", info->dlpi_name);
     const ElfW(Dyn)* dyn = nullptr;
     for (int i = 0; i < (int)info->dlpi_phnum; i++)
         if (info->dlpi_phdr[i].p_type == PT_DYNAMIC)
@@ -112,39 +135,55 @@ int phdr_cb(struct dl_phdr_info* info, size_t, void* data) {
         else if (d->d_tag == DT_STRTAB) strtab = (char*)d->d_un.d_ptr;
         else if (d->d_tag == DT_GNU_HASH) gh = (void*)d->d_un.d_ptr;
     }
-    if (!symtab || !strtab || !gh) return 0;
+    if (!symtab || !strtab || !gh) { R("    (no symtab/strtab/gnu_hash)\n"); return 0; }
     auto* h = (uint32_t*)gh;
     uint32_t nbuckets = h[0], symoffset = h[1], bloom_size = h[2];
+    if (nbuckets == 0 || nbuckets > 0x100000 || symoffset > 0x1000000 || bloom_size == 0 || bloom_size > 0x10000) {
+        R("    (gnu_hash sanity fail)\n"); return 0;
+    }
     uint32_t* buckets = h + 4 + (sizeof(ElfW(Addr)) / 4) * bloom_size;
     uint32_t* chains = buckets + nbuckets;
     std::set<uint32_t> idxs;
     for (uint32_t i = 0; i < symoffset; i++) idxs.insert(i);
     for (uint32_t b = 0; b < nbuckets; b++) {
         uint32_t i = buckets[b];
-        if (!i) continue;
-        for (;;) { idxs.insert(i); if (chains[i - symoffset] & 1) break; i++; }
+        if (i == 0 || i < symoffset) continue;
+        uint32_t steps = 0;
+        for (;;) {
+            idxs.insert(i);
+            uint32_t cidx = i - symoffset;
+            if (cidx > 0xFFFFFF || steps++ > 0xFFFFFF) break;
+            if (chains[cidx] & 1) break;
+            i++;
+        }
     }
+    int added = 0;
     for (uint32_t i : idxs) {
         if (symtab[i].st_name) {
             const char* nm = strtab + symtab[i].st_name;
-            if (want(nm)) out->push_back(std::string(info->dlpi_name) + "  ->  " + nm);
+            if (want(nm)) { out->push_back(std::string(info->dlpi_name) + "  ->  " + nm); added++; }
         }
     }
+    R("    symbols matched: %d\n", added);
     return 0;
 }
 
 void* recon_thread(void*) {
-    sleep(20);
+    sleep(25);
     g_log = fopen("/sdcard/Download/glitch_recon.txt", "w");
     if (!g_log) g_log = fopen("/storage/emulated/0/Download/glitch_recon.txt", "w");
     if (!g_log) return nullptr;
-    R("=== GLITCH AUTOCLICK RECON ===\n");
-    JavaVM* vm = get_vm();
-    R("JVM (JNI_GetCreatedJavaVMs): %s\n", vm ? "OK" : "FAIL");
+    R("=== GLITCH AUTOCLICK RECON v2 ===\n");
+    const char* route = "NONE";
+    JavaVM* vm = get_vm(&route);
+    R("JVM route: %s (vm=%p)\n", route, (void*)vm);
     JNIEnv* e = nullptr; bool attached = false;
-    if (vm && vm->GetEnv((void**)&e, JNI_VERSION_1_6) != JNI_OK) {
-        if (vm->AttachCurrentThread(&e, nullptr) == JNI_OK) attached = true; else e = nullptr;
+    if (vm) {
+        if (vm->GetEnv((void**)&e, JNI_VERSION_1_6) != JNI_OK) {
+            if (vm->AttachCurrentThread(&e, nullptr) == JNI_OK) attached = true; else e = nullptr;
+        }
     }
+    R("JNIEnv: %s\n", e ? "OK" : "FAIL");
     if (e) {
         for (int a = 0; a < 6; a++) {
             jobject act = find_activity(e);
@@ -152,9 +191,16 @@ void* recon_thread(void*) {
             R("activity probe %d: none yet\n", a);
             sleep(5);
         }
-    } else R("JNIEnv: FAIL\n");
+    }
     std::vector<std::string> syms;
-    dl_iterate_phdr(phdr_cb, &syms);
+    R("symbol scan start...\n");
+    g_guard = 1;
+    if (sigsetjmp(g_jb, 1) == 0) {
+        dl_iterate_phdr(phdr_cb, &syms);
+    } else {
+        R("!! fault during symbol scan — aborted (game safe)\n");
+    }
+    g_guard = 0;
     R("input-related dynamic symbols: %zu\n", syms.size());
     size_t shown = 0;
     for (auto& s : syms) if (shown++ < 120) R("  %s\n", s.c_str());
@@ -165,6 +211,10 @@ void* recon_thread(void*) {
 }
 
 __attribute__((constructor)) static void recon_init() {
+    struct sigaction sa; memset(&sa, 0, sizeof sa);
+    sa.sa_handler = segv;
+    sigaction(SIGSEGV, &sa, nullptr);
+    sigaction(SIGBUS, &sa, nullptr);
     pthread_t t;
     if (pthread_create(&t, nullptr, recon_thread, nullptr) == 0) pthread_detach(t);
 }
