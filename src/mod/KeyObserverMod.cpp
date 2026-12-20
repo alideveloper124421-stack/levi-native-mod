@@ -2,6 +2,7 @@
 
 #include <android/keycodes.h>
 #include <array>
+#include <chrono>
 #include <filesystem>
 
 namespace {
@@ -12,7 +13,7 @@ constexpr int kKeyVolumeDown = AKEYCODE_VOLUME_DOWN; // 25
 constexpr const char* kModuleId          = "volume_key_observer";
 constexpr const char* kModuleDisplayName = "Volume Key Observer";
 constexpr const char* kModuleDesc =
-    "Volume Up (24) = ON | Volume Down (25) = OFF. "
+    "Press Volume Up (24) to toggle ON/OFF (Volume Down ignored). "
     "Shows a corner HUD toggle badge (state observer only, no click injection).";
 constexpr const char* kButtonId          = "volume_key_observer_btn";
 constexpr const char* kButtonDisplayName = "Key Observer Toggle";
@@ -128,29 +129,47 @@ bool KeyObserverMod::unload() {
     try {
         getSelf().getLogger().info("Unloaded {}", getSelf().getName());
     } catch (...) {}
-    return true;
-}
-
-bool KeyObserverMod::handleKeyEvent(const pl::input::KeyEvent& event) noexcept {
-    if (!mEnabled.load(std::memory_order_acquire) || !event.isKeyDown) {
+  bool KeyObserverMod::handleKeyEvent(const pl::input::KeyEvent& event) noexcept {
+    if (!mEnabled.load(std::memory_order_acquire)) {
         return false;
     }
 
-    const bool consume = mConsumeVolumeKeys.load(std::memory_order_acquire);
+    static std::atomic<bool> sVolUpHeld{false};
+    static std::atomic<std::int64_t> sLastToggleMs{0};
 
-    if (event.keyCode == kKeyVolumeUp) {
-        mVolumeUpCount.fetch_add(1, std::memory_order_relaxed);
-        setActiveState(true, "Volume Up (24)");
-        return consume;
+    // Only react to Volume Up (24). Volume Down (25) is completely ignored.
+    if (event.keyCode != kKeyVolumeUp) {
+        return false;
     }
 
-    if (event.keyCode == kKeyVolumeDown) {
-        mVolumeDownCount.fetch_add(1, std::memory_order_relaxed);
-        setActiveState(false, "Volume Down (25)");
-        return consume;
+    if (!event.isKeyDown) {
+        sVolUpHeld.store(false, std::memory_order_release);
+        return false;
     }
 
-    return false;
+    // Ignore key-repeat while held down
+    if (sVolUpHeld.exchange(true, std::memory_order_acq_rel)) {
+        return mConsumeVolumeKeys.load(std::memory_order_acquire);
+    }
+
+    // 200 ms debounce guard
+    const auto nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()
+    ).count();
+    const auto prevMs = sLastToggleMs.load(std::memory_order_relaxed);
+    if (nowMs - prevMs < 200) {
+        return mConsumeVolumeKeys.load(std::memory_order_acquire);
+    }
+    sLastToggleMs.store(nowMs, std::memory_order_relaxed);
+
+    mVolumeUpCount.fetch_add(1, std::memory_order_relaxed);
+    const bool nextState = !mActive.load(std::memory_order_acquire);
+    setActiveState(nextState, "Volume Up (24) toggle");
+
+    return mConsumeVolumeKeys.load(std::memory_order_acquire);
+}
+
+ return false;
 }
 
 void KeyObserverMod::handleModuleToggle(std::string_view /*moduleId*/, bool enabled) noexcept {
