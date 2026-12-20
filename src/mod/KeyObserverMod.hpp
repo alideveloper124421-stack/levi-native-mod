@@ -10,6 +10,7 @@
 
 class KeyObserverMod {
 public:
+    bool isActive() const noexcept { return mActive.load(std::memory_order_acquire); }
     static KeyObserverMod& instance();
 
     KeyObserverMod();
