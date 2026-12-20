@@ -1,0 +1,6 @@
+build-*/
+dist/
+*.levipack
+*.mcmod
+*.so
+.DS_Store
